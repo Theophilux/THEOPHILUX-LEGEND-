@@ -1,0 +1,6 @@
+{
+  "name": "Theophilux Connect",
+  "description": "A mobile-first Gen Z social app for friends in Kenya to connect, vibe, and level up.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

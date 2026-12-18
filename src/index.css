@@ -1,0 +1,309 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Poppins', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --bg-canvas: #f6f6fa;
+    --bg-surface: #ffffff;
+    --bg-elevated: #eeeef6;
+    --border-subtle: rgba(17, 17, 24, 0.08);
+    --text-primary: #111118;
+    --text-secondary: #525266;
+    --text-muted: #76768c;
+  }
+
+  .dark {
+    --bg-canvas: #0b0b12;
+    --bg-surface: #15151f;
+    --bg-elevated: #1c1c29;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --text-primary: #f5f5fa;
+    --text-secondary: #b4b4c7;
+    --text-muted: #7c7c96;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.bg-brand-gradient {
+  background-image: linear-gradient(135deg, #7c3aed 0%, #ec4899 52%, #f59e0b 100%);
+}
+
+.text-brand-gradient {
+  background-image: linear-gradient(135deg, #7c3aed 0%, #ec4899 52%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.shadow-brand-glow {
+  box-shadow: 0 10px 28px -6px rgba(236, 72, 153, 0.42), 0 4px 12px -4px rgba(124, 58, 237, 0.35);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(124, 124, 150, 0.25);
+  border-radius: 9999px;
+}
+
+/* Avatar Cosmetic Rings */
+@keyframes tc-ring-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tc-ring-pulse {
+  0%,
+  100% {
+    filter: brightness(1) drop-shadow(0 0 4px rgba(245, 158, 11, 0.35));
+  }
+  50% {
+    filter: brightness(1.18) drop-shadow(0 0 9px rgba(245, 158, 11, 0.65));
+  }
+}
+
+.ring-style-gold {
+  background-image: conic-gradient(from 0deg, #f59e0b, #fde68a, #d97706, #fef08a, #f59e0b);
+  animation: tc-ring-pulse 2.4s ease-in-out infinite;
+}
+
+.ring-style-fire {
+  background-image: conic-gradient(from 0deg, #ef4444, #f97316, #facc15, #dc2626, #f97316, #ef4444);
+  animation: tc-ring-spin 4s linear infinite;
+}
+
+.ring-style-neon {
+  background-image: conic-gradient(from 0deg, #06b6d4, #22d3ee, #a855f7, #ec4899, #06b6d4);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.45);
+  animation: tc-ring-spin 3.5s linear infinite;
+}
+
+.ring-style-rainbow {
+  background-image: conic-gradient(
+    from 0deg,
+    #ef4444,
+    #f59e0b,
+    #10b981,
+    #3b82f6,
+    #8b5cf6,
+    #ec4899,
+    #ef4444
+  );
+  animation: tc-ring-spin 5s linear infinite;
+}
+
+@keyframes tc-music-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.music-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  animation: tc-music-marquee 12s linear infinite;
+}
+
+@keyframes tc-eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.music-eq-bar-1 {
+  transform-origin: bottom;
+  animation: tc-eq-bar 0.7s ease-in-out infinite;
+}
+
+.music-eq-bar-2 {
+  transform-origin: bottom;
+  animation: tc-eq-bar 0.55s ease-in-out 0.15s infinite;
+}
+
+.music-eq-bar-3 {
+  transform-origin: bottom;
+  animation: tc-eq-bar 0.8s ease-in-out 0.3s infinite;
+}
+
+/* ---------------- SUPER ACCOUNT PERKS (Miles Beyond Normal) ---------------- */
+
+@keyframes tc-super-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+/* Super Story Rings (StoriesRow) */
+.super-story-ring-aurora {
+  background-image: conic-gradient(from 0deg, #22d3ee, #8b5cf6, #ec4899, #38bdf8, #22d3ee);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.55);
+  animation: tc-ring-spin 3.2s linear infinite;
+}
+
+.super-story-ring-solar {
+  background-image: conic-gradient(from 0deg, #f59e0b, #ef4444, #fde047, #f97316, #f59e0b);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.65);
+  animation: tc-ring-pulse 2s ease-in-out infinite;
+}
+
+.super-story-ring-mythic {
+  background-image: conic-gradient(from 0deg, #fde047, #ec4899, #7c3aed, #22d3ee, #34d399, #fde047);
+  box-shadow: 0 0 18px rgba(236, 72, 153, 0.72), 0 0 8px rgba(253, 224, 71, 0.65);
+  animation: tc-ring-spin 2.6s linear infinite;
+}
+
+/* Super Story Viewer Frames */
+.super-story-frame-aurora {
+  box-shadow: inset 0 0 0 3px rgba(34, 211, 238, 0.75), inset 0 0 42px rgba(139, 92, 246, 0.45);
+}
+
+.super-story-frame-solar {
+  box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.85), inset 0 0 48px rgba(239, 68, 68, 0.45);
+}
+
+.super-story-frame-mythic {
+  box-shadow: inset 0 0 0 4px rgba(253, 224, 71, 0.9), inset 0 0 60px rgba(236, 72, 153, 0.5), inset 0 0 24px rgba(34, 211, 238, 0.45);
+}
+
+/* Super Chat Themes */
+.super-chat-bg-cyber {
+  background: radial-gradient(circle at 15% 10%, rgba(34, 211, 238, 0.22), transparent 45%),
+    radial-gradient(circle at 85% 90%, rgba(124, 58, 237, 0.28), transparent 50%),
+    linear-gradient(160deg, #070b1a 0%, #0f172a 55%, #161b33 100%);
+}
+
+.super-bubble-cyber-mine {
+  background-image: linear-gradient(135deg, #06b6d4 0%, #3b82f6 55%, #7c3aed 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 20px -4px rgba(34, 211, 238, 0.45) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+}
+
+.super-bubble-cyber-other {
+  background: rgba(15, 23, 42, 0.82) !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(34, 211, 238, 0.3) !important;
+  backdrop-filter: blur(10px);
+}
+
+.super-chat-bg-emerald {
+  background: radial-gradient(circle at 80% 15%, rgba(251, 191, 36, 0.16), transparent 45%),
+    radial-gradient(circle at 20% 85%, rgba(16, 185, 129, 0.25), transparent 50%),
+    linear-gradient(160deg, #022c22 0%, #064e3b 55%, #052e2b 100%);
+}
+
+.super-bubble-emerald-mine {
+  background-image: linear-gradient(135deg, #10b981 0%, #047857 60%, #d97706 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 20px -4px rgba(16, 185, 129, 0.45) !important;
+  border: 1px solid rgba(253, 224, 71, 0.35) !important;
+}
+
+.super-bubble-emerald-other {
+  background: rgba(6, 78, 59, 0.72) !important;
+  color: #ecfdf5 !important;
+  border: 1px solid rgba(52, 211, 153, 0.35) !important;
+  backdrop-filter: blur(10px);
+}
+
+.super-chat-bg-rose {
+  background: radial-gradient(circle at 20% 12%, rgba(244, 63, 94, 0.26), transparent 46%),
+    radial-gradient(circle at 85% 88%, rgba(245, 158, 11, 0.2), transparent 48%),
+    linear-gradient(160deg, #1f0714 0%, #4c0519 52%, #240b1f 100%);
+}
+
+.super-bubble-rose-mine {
+  background-image: linear-gradient(135deg, #fb7185 0%, #db2777 52%, #f59e0b 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 20px -4px rgba(244, 63, 94, 0.5) !important;
+  border: 1px solid rgba(254, 240, 138, 0.3) !important;
+}
+
+.super-bubble-rose-other {
+  background: rgba(76, 5, 25, 0.75) !important;
+  color: #fff1f2 !important;
+  border: 1px solid rgba(251, 113, 133, 0.35) !important;
+  backdrop-filter: blur(10px);
+}
+
+/* Super Profile Themes */
+.super-profile-royal-gold {
+  background: linear-gradient(135deg, #451a03 0%, #92400e 38%, #d97706 72%, #78350f 100%);
+  background-size: 200% 200%;
+  animation: tc-super-shift 8s ease infinite;
+  border: 1.5px solid rgba(253, 224, 71, 0.55);
+  box-shadow: 0 18px 36px -12px rgba(245, 158, 11, 0.45);
+  color: #ffffff;
+}
+
+.super-profile-nebula-elite {
+  background: linear-gradient(135deg, #0f172a 0%, #312e81 30%, #7c3aed 65%, #ec4899 100%);
+  background-size: 220% 220%;
+  animation: tc-super-shift 7s ease infinite;
+  border: 1.5px solid rgba(192, 132, 252, 0.6);
+  box-shadow: 0 18px 38px -12px rgba(124, 58, 237, 0.55);
+  color: #ffffff;
+}
+
+.super-profile-mythic {
+  background: linear-gradient(125deg, #09090b 0%, #4c1d95 25%, #be185d 52%, #b45309 78%, #0e7490 100%);
+  background-size: 260% 260%;
+  animation: tc-super-shift 6s ease infinite;
+  border: 2px solid rgba(253, 224, 71, 0.8);
+  box-shadow: 0 22px 44px -10px rgba(236, 72, 153, 0.55), 0 0 26px rgba(253, 224, 71, 0.35);
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

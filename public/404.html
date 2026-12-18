@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Theophilux Connect</title>
+    <script>
+      (function () {
+        var path = window.location.pathname || '/';
+        var search = window.location.search || '';
+        var hash = window.location.hash || '';
+        var target = hash && hash.indexOf('#/') === 0
+          ? '/' + hash
+          : '/#' + (path === '/' ? '/home' : path) + search;
+        window.location.replace(window.location.origin + target);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>
