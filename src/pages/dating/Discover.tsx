@@ -1,7 +1,8 @@
-import { Heart, Loader2, RefreshCw, RotateCcw, SlidersHorizontal, Star, X, Zap } from 'lucide-react';
+import { Flame, Grid, Heart, Layers, Loader2, MapPin, MessageSquare, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Star, X, Zap } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Avatar } from '../../components/Avatar';
 import { BuySheet } from '../../components/BuySheet';
 import { GradientButton } from '../../components/GradientButton';
 import { LikesYouBanner } from '../../components/LikesYouBanner';
@@ -15,7 +16,8 @@ import {
   useShopItems,
   useWallet,
 } from '../../hooks/useWallet';
-import { DATING_REPORT_REASONS } from '../../lib/datingConstants';
+import { DATING_REPORT_REASONS, getIntentLabel } from '../../lib/datingConstants';
+import { notifyInboxRefresh } from '../../hooks/useConversations';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import type { DatingCandidate, ShopItem } from '../../lib/types';
 
@@ -25,6 +27,9 @@ interface DiscoverProps {
   onNeedSetup: () => void;
   onMatchCreated: () => void;
 }
+
+type ViewMode = 'swipe' | 'grid';
+type IntentFilter = 'all' | 'relationship' | 'hangout' | 'coffee' | 'chat';
 
 export function Discover({
   isPaused,
@@ -52,6 +57,10 @@ export function Discover({
   const { wallet, buyItem, equipRing, setCustomTitle } = useWallet();
   const { items: shopItems } = useShopItems();
 
+  const [viewMode, setViewMode] = useState<ViewMode>('swipe');
+  const [intentFilter, setIntentFilter] = useState<IntentFilter>('all');
+  const [connectingId, setConnectingId] = useState<string | null>(null);
+
   const [matchState, setMatchState] = useState<{
     candidate: DatingCandidate;
     convo: string | null;
@@ -64,33 +73,36 @@ export function Discover({
   const [buyRewindItem, setBuyRewindItem] = useState<ShopItem | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  useEffect(() => {
-    if (!wallet?.dating_boost_until) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [wallet?.dating_boost_until]);
-
   const datingBoostStatus = formatPerkCountdown(wallet?.dating_boost_until, nowMs);
 
-  // Auto-prefetch next batch when 3 or fewer cards remain
-  useEffect(() => {
-    if (!loading && !loadingMore && !dailyLimitReached && cards.length > 0 && cards.length <= 3) {
-      void loadMore();
-    }
-  }, [cards.length, dailyLimitReached, loadMore, loading, loadingMore]);
-
-  useEffect(() => {
-    if (error === 'ADULT_ONLY') {
-      navigate('/home', { replace: true });
-    } else if (error === 'NO_PROFILE') {
-      onNeedSetup();
-    }
-  }, [error, navigate, onNeedSetup]);
-
-  const topCard = cards[0] ?? null;
+  const handleStartDirectChat = useCallback(
+    async (candidate: DatingCandidate) => {
+      if (!isSupabaseConfigured || connectingId) return;
+      setConnectingId(candidate.user_id);
+      try {
+        const { data, error: dmErr } = await supabase.rpc('get_or_create_dm', {
+          other: candidate.user_id,
+        });
+        if (dmErr) throw dmErr;
+        const cid = String(data);
+        notifyInboxRefresh();
+        showToast(`Opened chat with ${candidate.display_name} 💬`, 'success');
+        navigate(`/chats/${cid}`);
+      } catch {
+        showToast('Could not open chat right now.', 'error');
+      } finally {
+        setConnectingId(null);
+      }
+    },
+    [connectingId, navigate, showToast]
+  );
 
   const handleSwipe = async (candidate: DatingCandidate, act: 'like' | 'pass' | 'super') => {
     try {
+      if (act === 'like' || act === 'super') {
+        // Open Discovery 2.0: Liking instantly opens chat conversation so any boy/girl can meet and chat right away!
+        void handleStartDirectChat(candidate);
+      }
       const res = await swipe(candidate.user_id, act);
       if (res.matched) {
         onMatchCreated();
@@ -165,8 +177,6 @@ export function Discover({
         setBuyRewindItem(rewindShopItem);
       } else if (code === 'NOTHING_TO_REWIND') {
         showToast('Nothing to rewind yet — swipe someone first!', 'info');
-      } else if (code === 'ADULT_ONLY') {
-        navigate('/home', { replace: true });
       } else {
         showToast('Could not rewind right now.', 'error');
       }
@@ -175,43 +185,96 @@ export function Discover({
     }
   };
 
-  const visibleStack = cards.slice(0, 2);
+  const filteredCards = cards.filter((c) => {
+    if (intentFilter === 'all') return true;
+    return (c.intent ?? '').toLowerCase().includes(intentFilter);
+  });
+
+  const topCard = filteredCards[0] ?? null;
+  const visibleStack = filteredCards.slice(0, 2);
 
   return (
     <div className="flex flex-1 flex-col px-4 pt-3 pb-5 space-y-3">
-      {/* Dating Perks Bar: Boost status / Boost me + LikesYouBanner */}
+      {/* Top Bar: Boost Status + View Mode Toggle + Preferences */}
       <div className="flex items-center justify-between gap-2">
-        {datingBoostStatus.active ? (
-          <span className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#EC4899] px-3 text-[11px] font-extrabold text-white shadow-brand-glow tabular-nums">
-            <Zap size={12} className="fill-white" />
-            <span>⚡ Boosted for {datingBoostStatus.shortTimer}</span>
-          </span>
-        ) : (
+        <div className="flex items-center gap-2">
+          {datingBoostStatus.active ? (
+            <span className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#EC4899] px-3 text-[11px] font-extrabold text-white shadow-brand-glow tabular-nums">
+              <Zap size={12} className="fill-white" />
+              <span>⚡ Boosted {datingBoostStatus.shortTimer}</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate('/shop?tab=dating&item=dating_boost')}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#EC4899]/35 bg-[#EC4899]/10 px-3 text-[11px] font-extrabold text-[#EC4899] hover:bg-[#EC4899]/15 cursor-pointer"
+            >
+              <Zap size={12} />
+              <span>⚡ Boost me</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {/* View Mode Toggle: Swipe vs Grid */}
+          <div className="flex items-center gap-0.5 rounded-full bg-black/6 dark:bg-white/10 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('swipe')}
+              aria-label="Swipe view"
+              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                viewMode === 'swipe' ? 'bg-[#EC4899] text-white shadow-sm' : 'text-[#76768C]'
+              }`}
+            >
+              <Layers size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              aria-label="Grid view"
+              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                viewMode === 'grid' ? 'bg-[#EC4899] text-white shadow-sm' : 'text-[#76768C]'
+              }`}
+            >
+              <Grid size={15} />
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => navigate('/shop?tab=dating&item=dating_boost')}
-            className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#EC4899]/35 bg-[#EC4899]/10 px-3 text-[11px] font-extrabold text-[#EC4899] hover:bg-[#EC4899]/15 cursor-pointer"
+            onClick={onEditPreferences}
+            aria-label="Filter preferences"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-[#15151F] text-[#525266] dark:text-[#B4B4C7] hover:border-[#EC4899] cursor-pointer"
           >
-            <Zap size={12} />
-            <span>⚡ Boost me</span>
+            <SlidersHorizontal size={16} />
           </button>
-        )}
+        </div>
+      </div>
 
-        <button
-          type="button"
-          onClick={handleRewind}
-          disabled={rewinding}
-          className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#F59E0B]/45 bg-[#F59E0B]/12 px-3 text-[11px] font-extrabold text-[#D97706] dark:text-[#FBBF24] hover:bg-[#F59E0B]/20 cursor-pointer tabular-nums"
-        >
-          {rewinding ? (
-            <Loader2 size={12} className="animate-spin" />
-          ) : (
-            <RotateCcw size={12} />
-          )}
-          <span>
-            ⏪ Rewind{(wallet?.rewind_tokens ?? 0) > 0 ? ` (${wallet?.rewind_tokens})` : ''}
-          </span>
-        </button>
+      {/* Intent Filter Chips */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {(
+          [
+            { id: 'all', label: 'All Members' },
+            { id: 'relationship', label: 'Relationship' },
+            { id: 'hangout', label: 'Hangout' },
+            { id: 'coffee', label: 'Coffee' },
+            { id: 'chat', label: 'Chat' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setIntentFilter(item.id)}
+            className={`min-h-[34px] shrink-0 rounded-full px-3.5 text-xs font-bold transition-all cursor-pointer ${
+              intentFilter === item.id
+                ? 'bg-brand-gradient text-white shadow-sm'
+                : 'border border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F] text-[#525266] dark:text-[#B4B4C7]'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       <LikesYouBanner
@@ -224,7 +287,7 @@ export function Discover({
 
       {isPaused && (
         <div className="rounded-2xl border border-amber-500/35 bg-amber-500/12 px-3.5 py-2.5 text-xs font-semibold text-amber-500">
-          Your dating profile is currently paused — unpause in My Dating Profile so people can see you too.
+          Your profile is paused — unpause in My Dating Profile so people can see you too.
         </div>
       )}
 
@@ -234,7 +297,6 @@ export function Discover({
           <div className="flex items-center justify-center gap-5">
             <div className="h-14 w-14 rounded-full bg-black/8 dark:bg-white/10 animate-pulse" />
             <div className="h-12 w-12 rounded-full bg-black/8 dark:bg-white/10 animate-pulse" />
-            <div className="h-14 w-14 rounded-full bg-black/8 dark:bg-white/10 animate-pulse" />
           </div>
         </div>
       ) : dailyLimitReached ? (
@@ -243,11 +305,8 @@ export function Discover({
             💜
           </p>
           <h2 className="font-display text-lg font-bold">
-            You&apos;ve used your 100 swipes today. Come back tomorrow 💜
+            You&apos;ve reached your discover limit today. Come back tomorrow 💜
           </h2>
-          <p className="text-xs text-[#76768C] dark:text-[#9898B0]">
-            Meanwhile, chat with your matches in the Matches tab!
-          </p>
         </div>
       ) : error && error !== 'ADULT_ONLY' && error !== 'NO_PROFILE' ? (
         <div className="my-auto rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-center space-y-3">
@@ -259,29 +318,77 @@ export function Discover({
             </span>
           </GradientButton>
         </div>
-      ) : !topCard ? (
+      ) : filteredCards.length === 0 ? (
         <div className="my-auto rounded-3xl border border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F] p-8 text-center space-y-4">
-          <p className="font-display text-lg font-bold">
-            You&apos;ve seen everyone nearby 👀
-          </p>
-          <p className="text-sm text-[#525266] dark:text-[#B4B4C7]">
-            Widen your age range or turn off &apos;Only my county&apos;
-          </p>
-          <div className="flex flex-col gap-2.5 pt-1">
-            <GradientButton onClick={onEditPreferences}>
-              <span className="inline-flex items-center gap-1.5">
-                <SlidersHorizontal size={16} />
-                <span>Edit preferences</span>
-              </span>
-            </GradientButton>
-            <GradientButton variant="secondary" onClick={reload}>
-              Refresh stack
-            </GradientButton>
-          </div>
+          <p className="font-display text-lg font-bold">No members found with this filter 👀</p>
+          <GradientButton variant="secondary" fullWidth={false} onClick={() => setIntentFilter('all')}>
+            Show all members
+          </GradientButton>
+        </div>
+      ) : viewMode === 'grid' ? (
+        /* ---------------- DIGITAL EXPLORER GRID VIEW (Open Meetup) ---------------- */
+        <div className="grid grid-cols-2 gap-3 pb-6">
+          {filteredCards.map((candidate) => {
+            const photo = candidate.photos[0] || candidate.avatar_url;
+            const isBusy = connectingId === candidate.user_id;
+            return (
+              <div
+                key={candidate.user_id}
+                className="relative flex flex-col overflow-hidden rounded-3xl border border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F] shadow-sm hover:border-[#EC4899]/60 transition-all"
+              >
+                <div className="relative aspect-[3/4] w-full bg-black/10">
+                  {photo ? (
+                    <img
+                      src={photo}
+                      alt={candidate.display_name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-brand-gradient text-white font-display text-2xl font-bold">
+                      {candidate.display_name.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-3 text-white">
+                    <p className="font-display text-sm font-bold truncate">
+                      {candidate.display_name}, {candidate.age_years}
+                    </p>
+                    {candidate.county && (
+                      <p className="text-[11px] text-white/85 flex items-center gap-1 truncate">
+                        <MapPin size={11} className="text-[#F59E0B]" />
+                        {candidate.county}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 space-y-2">
+                  <span className="inline-block rounded-full bg-[#EC4899]/12 px-2.5 py-0.5 text-[10px] font-extrabold text-[#EC4899] truncate">
+                    {getIntentLabel(candidate.intent)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleStartDirectChat(candidate)}
+                    className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl bg-brand-gradient text-xs font-bold text-white shadow-sm cursor-pointer active:scale-[0.98]"
+                  >
+                    {isBusy ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <>
+                        <MessageSquare size={13} />
+                        <span>Chat Now</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
+        /* ---------------- SWIPE DECK VIEW ---------------- */
         <div className="flex flex-1 flex-col justify-between space-y-4">
-          {/* Card Stack */}
           <div className="relative mx-auto w-full flex-1 min-h-[430px] max-h-[560px]">
             {[...visibleStack].reverse().map((candidate, idx, arr) => {
               const isTop = idx === arr.length - 1;
@@ -304,7 +411,7 @@ export function Discover({
             })}
           </div>
 
-          {/* 4 Round Action Buttons (Rewind, Pass, Super, Like) */}
+          {/* Action Buttons (Rewind, Pass, Super, Like / Instant Chat) */}
           <div className="flex items-center justify-center gap-4 pt-1">
             <button
               type="button"
@@ -318,16 +425,11 @@ export function Discover({
               ) : (
                 <RotateCcw size={20} strokeWidth={2.4} />
               )}
-              {(wallet?.rewind_tokens ?? 0) > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F59E0B] px-1 text-[9.5px] font-extrabold text-white tabular-nums">
-                  {wallet?.rewind_tokens}
-                </span>
-              )}
             </button>
 
             <button
               type="button"
-              onClick={() => handleSwipe(topCard, 'pass')}
+              onClick={() => topCard && handleSwipe(topCard, 'pass')}
               aria-label="Pass"
               className="flex h-14 w-14 items-center justify-center rounded-full border border-rose-500/35 bg-white dark:bg-[#15151F] text-rose-500 shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
             >
@@ -336,7 +438,7 @@ export function Discover({
 
             <button
               type="button"
-              onClick={() => handleSwipe(topCard, 'super')}
+              onClick={() => topCard && handleSwipe(topCard, 'super')}
               aria-label="Super Like"
               className="flex h-12 w-12 items-center justify-center rounded-full border border-[#F59E0B]/45 bg-white dark:bg-[#15151F] text-[#F59E0B] shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
             >
@@ -345,8 +447,8 @@ export function Discover({
 
             <button
               type="button"
-              onClick={() => handleSwipe(topCard, 'like')}
-              aria-label="Like"
+              onClick={() => topCard && handleSwipe(topCard, 'like')}
+              aria-label="Like & Chat"
               className="flex h-14 w-14 items-center justify-center rounded-full bg-brand-gradient text-white shadow-brand-glow transition-transform hover:scale-105 active:scale-95 cursor-pointer"
             >
               <Heart size={25} className="fill-white" />
@@ -427,7 +529,7 @@ export function Discover({
           </div>
         </div>
       )}
-      {/* Quick Buy Rewind Sheet */}
+
       {wallet && buyRewindItem && (
         <BuySheet
           item={buyRewindItem}

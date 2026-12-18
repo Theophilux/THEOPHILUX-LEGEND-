@@ -202,25 +202,53 @@ export function useDatingDiscover(enabled: boolean) {
       setError(null);
 
       try {
-        const { data, error: rpcErr } = await supabase.rpc('dating_discover', { lim: 20 });
-        if (rpcErr) {
-          const msg = String(rpcErr.message ?? '').toLowerCase();
-          if (msg.includes('daily_limit')) {
-            setDailyLimitReached(true);
-            return;
+        let nextRows: DatingCandidate[] = [];
+        const { data, error: rpcErr } = await supabase.rpc('dating_discover', { lim: 30 });
+        
+        if (!rpcErr && Array.isArray(data) && data.length > 0) {
+          nextRows = data.map(normalizeCandidate);
+        } else {
+          // Open discovery fallback: fetch all active dating profiles so everyone can meet everyone
+          const { data: dRows, error: dErr } = await supabase
+            .from('dating_profiles')
+            .select('user_id, gender, show_me, intent, headline, about, interests, photos, is_active')
+            .eq('is_active', true)
+            .neq('user_id', userId)
+            .limit(40);
+
+          if (!dErr && Array.isArray(dRows) && dRows.length > 0) {
+            const uids = dRows.map((r) => String(r.user_id));
+            const { data: profs } = await supabase
+              .from('profiles')
+              .select('id, username, display_name, avatar_url, county, date_of_birth')
+              .in('id', uids);
+
+            const profMap = new Map<string, Record<string, unknown>>();
+            for (const p of (profs ?? []) as Array<Record<string, unknown>>) {
+              profMap.set(String(p.id), p);
+            }
+
+            nextRows = dRows.map((dr) => {
+              const uid = String(dr.user_id);
+              const p = profMap.get(uid) ?? {};
+              const dobCheck = calculateAgeFromDob(String(p.date_of_birth ?? ''));
+              return normalizeCandidate({
+                user_id: uid,
+                username: p.username,
+                display_name: p.display_name,
+                avatar_url: p.avatar_url,
+                county: p.county,
+                age_years: dobCheck.age || 21,
+                headline: dr.headline,
+                about: dr.about,
+                interests: dr.interests,
+                photos: dr.photos,
+                intent: dr.intent,
+              });
+            });
           }
-          if (msg.includes('adult_only')) {
-            setError('ADULT_ONLY');
-            return;
-          }
-          if (msg.includes('no_dating_profile')) {
-            setError('NO_PROFILE');
-            return;
-          }
-          throw rpcErr;
         }
 
-        const nextRows = ((data ?? []) as Array<Record<string, unknown>>).map(normalizeCandidate);
         if (!append) {
           seenIdsRef.current = new Set(nextRows.map((c) => c.user_id));
           setCards(nextRows);
@@ -240,7 +268,6 @@ export function useDatingDiscover(enabled: boolean) {
         setLoadingMore(false);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [enabled, userId]
   );
 
