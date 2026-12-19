@@ -1,19 +1,27 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-// Paste your Supabase Project URL and anon public key below (or set VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'PASTE_URL_HERE';
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || 'PASTE_ANON_KEY_HERE';
+// Paste your Supabase Project URL and publishable key below (never use sb_secret or service_role keys).
+// Cloudflare/local VITE_ env variables automatically override these values if provided.
+const url = import.meta.env.VITE_SUPABASE_URL || 'https://ifzhzahchbssmqzkkclp.supabase.co';
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_42p6GjkF2uiDWcRHtU2a2A_MGj_qTrM';
+
+const trimmedUrl = String(url ?? '').trim();
+const trimmedKey = String(key ?? '').trim();
+
+const isSecretKey =
+  /^sb_secret/i.test(trimmedKey) || /service_role/i.test(trimmedKey);
 
 export const isSupabaseConfigured =
-  Boolean(SUPABASE_URL) &&
-  Boolean(SUPABASE_ANON_KEY) &&
-  SUPABASE_URL !== 'PASTE_URL_HERE' &&
-  SUPABASE_ANON_KEY !== 'PASTE_ANON_KEY_HERE' &&
-  /^https?:\/\//i.test(SUPABASE_URL);
+  trimmedUrl.length > 0 &&
+  trimmedKey.length > 0 &&
+  !trimmedUrl.toUpperCase().includes('PASTE') &&
+  !trimmedKey.toUpperCase().includes('PASTE') &&
+  !isSecretKey &&
+  /^https?:\/\//i.test(trimmedUrl);
 
-// Use a syntactically valid fallback URL when unconfigured so the app renders gracefully instead of throwing at startup.
-const safeUrl = isSupabaseConfigured ? SUPABASE_URL : 'https://placeholder-project.supabase.co';
-const safeKey = isSupabaseConfigured ? SUPABASE_ANON_KEY : 'placeholder-anon-key';
+// Syntactically valid placeholders prevent startup crashes until real credentials are pasted.
+const safeUrl = isSupabaseConfigured ? trimmedUrl : 'https://placeholder-project.supabase.co';
+const safeKey = isSupabaseConfigured ? trimmedKey : 'placeholder-publishable-key';
 
 export const supabase: SupabaseClient = createClient(safeUrl, safeKey, {
   auth: {
