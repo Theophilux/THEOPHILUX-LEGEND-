@@ -11,7 +11,7 @@ import { Matches } from './dating/Matches';
 import { MyDatingProfile } from './dating/MyDatingProfile';
 import { Safety } from './dating/Safety';
 
-type DatingTab = 'discover' | 'matches' | 'profile' | 'safety';
+type LoungeTab = 'lounge' | 'connections' | 'card' | 'safety';
 
 export function Dating() {
   const navigate = useNavigate();
@@ -26,23 +26,26 @@ export function Dating() {
     deleteDatingProfile,
   } = useDatingProfile();
 
-  const [editingStep, setEditingStep] = useState<number | null>(null);
+  const [editingCard, setEditingCard] = useState(false);
 
   const rawTab = searchParams.get('tab');
-  const activeTab: DatingTab =
-    rawTab === 'matches'
-      ? 'matches'
-      : rawTab === 'profile'
-        ? 'profile'
+  const activeTab: LoungeTab =
+    rawTab === 'connections' || rawTab === 'matches'
+      ? 'connections'
+      : rawTab === 'card' || rawTab === 'profile'
+        ? 'card'
         : rawTab === 'safety'
           ? 'safety'
-          : 'discover';
+          : 'lounge';
 
   if (!ready) {
     return (
       <MobileShell>
         <div className="flex flex-1 items-center justify-center">
-          <Loader2 className="h-7 w-7 animate-spin text-[#EC4899]" aria-label="Checking eligibility" />
+          <Loader2
+            className="h-7 w-7 animate-spin text-[#D4AF37]"
+            aria-label="Checking eligibility"
+          />
         </div>
       </MobileShell>
     );
@@ -55,35 +58,42 @@ export function Dating() {
 
   return (
     <MobileShell withBottomNavPadding>
-      <div className="flex flex-1 flex-col">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-black/6 dark:border-white/8 bg-[#F6F6FA]/92 dark:bg-[#0B0B12]/92 px-4 pt-2.5 pb-2.5 backdrop-blur-md space-y-2.5">
+      <div className="flex flex-1 flex-col bg-[#FAF9F7] dark:bg-[#0B0B12]">
+        {/* Classic Editorial Lounge Header */}
+        <header className="sticky top-0 z-30 border-b border-black/8 dark:border-white/8 bg-[#FAF9F7]/94 dark:bg-[#0B0B12]/94 px-4 pt-2.5 pb-2.5 backdrop-blur-md space-y-2.5">
           <div className="flex items-center justify-between">
             <button
               type="button"
-              onClick={() => navigate('/home')}
-              aria-label="Back to Home"
+              onClick={() => (editingCard ? setEditingCard(false) : navigate('/home'))}
+              aria-label={editingCard ? 'Back to Lounge' : 'Back to Home'}
               className="flex h-11 w-11 -ml-2 items-center justify-center rounded-full text-[#525266] dark:text-[#B4B4C7] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
             >
               <ArrowLeft size={20} />
             </button>
-            <h1 className="font-display text-base font-extrabold text-brand-gradient">
-              Dating 💘
-            </h1>
+
+            <div className="text-center">
+              <h1 className="font-editorial text-[24px] font-semibold leading-none tracking-tight lounge-gold-text">
+                Theophilux Lounge
+              </h1>
+              <p className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.18em] text-[#76768C] dark:text-[#9898B0]">
+                Open Meetup · 18+
+              </p>
+            </div>
+
             <div className="w-11" aria-hidden="true" />
           </div>
 
-          {datingProfile && editingStep === null && (
-            <div
+          {!editingCard && (
+            <nav
               role="tablist"
-              aria-label="Dating sections"
-              className="grid grid-cols-4 gap-1 rounded-2xl border border-black/5 dark:border-white/8 bg-black/6 dark:bg-[#15151F] p-1"
+              aria-label="Lounge sections"
+              className="grid grid-cols-4 border-t border-black/6 dark:border-white/6 pt-1.5"
             >
               {(
                 [
-                  { id: 'discover', label: 'Discover' },
-                  { id: 'matches', label: 'Matches' },
-                  { id: 'profile', label: 'My Profile' },
+                  { id: 'lounge', label: 'Lounge' },
+                  { id: 'connections', label: 'Connections' },
+                  { id: 'card', label: 'My Card' },
                   { id: 'safety', label: 'Safety' },
                 ] as const
               ).map((tab) => {
@@ -94,24 +104,32 @@ export function Dating() {
                     type="button"
                     role="tab"
                     aria-selected={selected}
-                    onClick={() => setSearchParams(tab.id === 'discover' ? {} : { tab: tab.id })}
-                    className={`min-h-[38px] rounded-xl px-1.5 text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                    onClick={() =>
+                      setSearchParams(tab.id === 'lounge' ? {} : { tab: tab.id })
+                    }
+                    className={`relative min-h-[38px] px-1 text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       selected
-                        ? 'bg-brand-gradient text-white shadow-sm'
-                        : 'text-[#525266] dark:text-[#9898B0]'
+                        ? 'text-[#9F1239] dark:text-[#F3D98B]'
+                        : 'text-[#76768C] dark:text-[#8E8EA8] hover:text-[#111118] dark:hover:text-white'
                     }`}
                   >
                     {tab.label}
+                    {selected && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-x-4 -bottom-2.5 h-[2px] rounded-full bg-gradient-to-r from-[#D4AF37] to-[#BE123C]"
+                      />
+                    )}
                   </button>
                 );
               })}
-            </div>
+            </nav>
           )}
         </header>
 
         {loading ? (
           <div className="flex flex-1 items-center justify-center p-6">
-            <Loader2 className="h-7 w-7 animate-spin text-[#EC4899]" />
+            <Loader2 className="h-7 w-7 animate-spin text-[#D4AF37]" />
           </div>
         ) : error ? (
           <div className="m-5 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-center space-y-3">
@@ -120,45 +138,43 @@ export function Dating() {
               Try again
             </GradientButton>
           </div>
-        ) : !datingProfile ? (
-          <DatingSetup
-            onSaved={() => {
-              refresh();
-              setSearchParams({});
-            }}
-            onCancel={() => navigate('/home')}
-          />
-        ) : editingStep !== null ? (
+        ) : editingCard ? (
           <DatingSetup
             existingProfile={datingProfile}
-            initialStep={editingStep}
             onSaved={() => {
-              setEditingStep(null);
-              refresh();
+              setEditingCard(false);
+              void refresh();
             }}
-            onCancel={() => setEditingStep(null)}
+            onCancel={() => setEditingCard(false)}
           />
-        ) : activeTab === 'discover' ? (
+        ) : activeTab === 'lounge' ? (
           <Discover
-            isPaused={!datingProfile.is_active}
-            onEditPreferences={() => setEditingStep(5)}
-            onNeedSetup={() => refresh()}
-            onMatchCreated={() => {
-              // Matches tab will load fresh on switch
-            }}
+            myDatingProfile={datingProfile}
+            isPaused={Boolean(datingProfile && !datingProfile.is_active)}
+            onCreateOrEditCard={() => setEditingCard(true)}
           />
-        ) : activeTab === 'matches' ? (
+        ) : activeTab === 'connections' ? (
           <Matches onGoDiscover={() => setSearchParams({})} />
-        ) : activeTab === 'profile' ? (
-          <MyDatingProfile
-            datingProfile={datingProfile}
-            onEdit={() => setEditingStep(1)}
-            onToggleActive={setProfileActive}
-            onDelete={async () => {
-              await deleteDatingProfile();
-              setSearchParams({});
-            }}
-          />
+        ) : activeTab === 'card' ? (
+          datingProfile ? (
+            <MyDatingProfile
+              datingProfile={datingProfile}
+              onEdit={() => setEditingCard(true)}
+              onToggleActive={setProfileActive}
+              onDelete={async () => {
+                await deleteDatingProfile();
+                setSearchParams({});
+              }}
+            />
+          ) : (
+            <DatingSetup
+              onSaved={() => {
+                void refresh();
+                setSearchParams({ tab: 'card' });
+              }}
+              onCancel={() => setSearchParams({})}
+            />
+          )
         ) : (
           <Safety />
         )}

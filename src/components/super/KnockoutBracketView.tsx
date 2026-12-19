@@ -39,11 +39,21 @@ export function KnockoutBracketView({
   const stageLabel =
     status === 'finished'
       ? 'Final Podium'
-      : alive.length <= 2 && currentRound > 0
-        ? 'Championship Final'
-        : alive.length <= 4 && currentRound > 0
-          ? 'Semifinals'
-          : `Round ${Math.max(1, currentRound)} Contenders`;
+      : currentRound === 0
+        ? players.length === 2
+          ? 'Head-to-Head Lobby'
+          : 'Knockout Lobby'
+        : alive.length <= 2
+          ? 'Championship Final'
+          : alive.length <= 4
+            ? 'Semifinals'
+            : alive.length <= 8
+              ? 'Quarterfinals'
+              : alive.length <= 16
+                ? 'Round of 16'
+                : alive.length <= 24
+                  ? 'Round of 24'
+                  : 'Round of 48';
 
   return (
     <div className="space-y-3 rounded-3xl border border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F] p-4">

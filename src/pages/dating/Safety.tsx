@@ -162,13 +162,15 @@ export function Safety() {
 
   return (
     <div className="flex flex-1 flex-col px-4 pt-3 pb-6 space-y-4">
-      <div className="rounded-3xl bg-brand-gradient p-5 text-white shadow-brand-glow space-y-1.5">
+      <div className="rounded-[24px] border border-[#D4AF37]/30 bg-gradient-to-br from-[#16141C] via-[#26111B] to-[#1A1612] p-5 text-[#F5F3EE] lounge-card-shadow space-y-1.5">
         <div className="flex items-center gap-2">
-          <ShieldCheck size={20} />
-          <h2 className="font-display text-lg font-extrabold">Date Smart &amp; Stay Safe</h2>
+          <ShieldCheck size={20} className="text-[#F3D98B]" />
+          <h2 className="font-editorial text-[26px] font-semibold leading-none">
+            Open Lounge Safety
+          </h2>
         </div>
-        <p className="text-xs text-white/90 leading-relaxed">
-          Your safety always comes first on Theophilux Connect. Keep these rules in mind whenever chatting or meeting up.
+        <p className="text-xs text-white/80 leading-relaxed">
+          Your peace of mind always comes first in Theophilux Lounge. Keep these habits in mind whenever chatting or meeting someone new.
         </p>
       </div>
 

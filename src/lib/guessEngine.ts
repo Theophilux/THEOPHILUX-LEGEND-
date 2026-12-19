@@ -17,12 +17,40 @@ const PERSONAL_BEST_KEY = 'guess_arena_best_v1';
 const RESOLVE_CONCURRENCY = 6;
 const WIKI_BATCH_SIZE = 25;
 const IMAGE_TIMEOUT_MS = 8000;
-const MAX_RECENT_GLOBAL = 60;
+const MAX_RECENT_GLOBAL = 1000;
+const MAX_SEEN_PER_CAT = 1000;
+const SEEN_CAT_PREFIX = 'guess_arena_seen_v2_';
+const GLOBAL_SEEN_KEY = 'guess_arena_global_seen_v2';
 
-// In-memory session-only non-repeat tracking keyed by userId:categoryId (NOT stored in localStorage)
-const sessionUsedByUserCat = new Map<string, Set<string>>();
-// In-memory cross-account recent buffer so switching accounts on the same device stays unpredictable
-const recentGlobalIds: string[] = [];
+// Cached anti-repeat history backed by localStorage (up to 1,000 IDs FIFO)
+const sessionUsedByUserCat = new Map<string, string[]>();
+let recentGlobalIdsCache: string[] | null = null;
+
+function readGlobalRecentIds(): string[] {
+  if (recentGlobalIdsCache) return recentGlobalIdsCache;
+  try {
+    const raw = localStorage.getItem(GLOBAL_SEEN_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    if (Array.isArray(parsed)) {
+      recentGlobalIdsCache = parsed.filter((x): x is string => typeof x === 'string').slice(-MAX_RECENT_GLOBAL);
+      return recentGlobalIdsCache;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  recentGlobalIdsCache = [];
+  return recentGlobalIdsCache;
+}
+
+function saveGlobalRecentIds(ids: string[]): void {
+  const trimmed = ids.slice(-MAX_RECENT_GLOBAL);
+  recentGlobalIdsCache = trimmed;
+  try {
+    localStorage.setItem(GLOBAL_SEEN_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 /**
  * Cryptographically secure Fisher-Yates shuffle so different accounts and sessions
@@ -76,12 +104,11 @@ export function seededShuffle<T>(items: T[], seed: string): T[] {
 }
 
 function recordGlobalRecent(id: string): void {
-  const existingIdx = recentGlobalIds.indexOf(id);
-  if (existingIdx !== -1) recentGlobalIds.splice(existingIdx, 1);
-  recentGlobalIds.push(id);
-  if (recentGlobalIds.length > MAX_RECENT_GLOBAL) {
-    recentGlobalIds.splice(0, recentGlobalIds.length - MAX_RECENT_GLOBAL);
-  }
+  const list = readGlobalRecentIds();
+  const existingIdx = list.indexOf(id);
+  if (existingIdx !== -1) list.splice(existingIdx, 1);
+  list.push(id);
+  saveGlobalRecentIds(list);
 }
 
 // ---------- localStorage: Image cache & Personal Bests ONLY ----------
@@ -428,20 +455,41 @@ export function preloadImage(url: string, timeoutMs = IMAGE_TIMEOUT_MS): Promise
   });
 }
 
-function getSessionUsedSet(userKey: string, categoryId: string): Set<string> {
+function getPersistedUsedList(userKey: string, categoryId: string): string[] {
   const mapKey = `${userKey || 'anon'}:${categoryId}`;
-  let set = sessionUsedByUserCat.get(mapKey);
-  if (!set) {
-    set = new Set<string>();
-    sessionUsedByUserCat.set(mapKey, set);
+  const existing = sessionUsedByUserCat.get(mapKey);
+  if (existing) return existing;
+  try {
+    const raw = localStorage.getItem(`${SEEN_CAT_PREFIX}${mapKey}`);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    if (Array.isArray(parsed)) {
+      const cleaned = parsed.filter((x): x is string => typeof x === 'string').slice(-MAX_SEEN_PER_CAT);
+      sessionUsedByUserCat.set(mapKey, cleaned);
+      return cleaned;
+    }
+  } catch {
+    // ignore storage errors
   }
-  return set;
+  const empty: string[] = [];
+  sessionUsedByUserCat.set(mapKey, empty);
+  return empty;
+}
+
+function savePersistedUsedList(userKey: string, categoryId: string, list: string[]): void {
+  const mapKey = `${userKey || 'anon'}:${categoryId}`;
+  const trimmed = list.slice(-MAX_SEEN_PER_CAT);
+  sessionUsedByUserCat.set(mapKey, trimmed);
+  try {
+    localStorage.setItem(`${SEEN_CAT_PREFIX}${mapKey}`, JSON.stringify(trimmed));
+  } catch {
+    // ignore quota errors
+  }
 }
 
 /**
  * Resolves and preloads `targetCount` verified images with concurrency = 6.
- * Uses cryptographically secure shuffling before AND after resolving so cached
- * URLs never appear first or leak predictable order across accounts.
+ * Uses persistent FIFO anti-repeat memory (up to 1,000 IDs) + cryptographically
+ * secure shuffling before & after resolving so questions feel fresh for ages.
  */
 export async function buildVerifiedRoundDeck(
   categoryId: GuessCategoryId,
@@ -451,25 +499,33 @@ export async function buildVerifiedRoundDeck(
   userKey = 'anon',
   options?: { preferLogo?: boolean }
 ): Promise<ResolvedGuessItem[]> {
-  const used = getSessionUsedSet(userKey, categoryId);
-  const recentSet = new Set(recentGlobalIds);
+  const usedList = getPersistedUsedList(userKey, categoryId);
+  const usedSet = new Set(usedList);
+  const recentSet = new Set(readGlobalRecentIds());
 
-  // Prefer items unused by this account AND not recently shown on this device
+  // Prefer items unused by this account AND not recently shown across categories
   const freshGlobal = secureShuffle(
-    pool.filter((item) => !used.has(item.id) && !recentSet.has(item.id))
+    pool.filter((item) => !usedSet.has(item.id) && !recentSet.has(item.id))
   );
   const freshUser = secureShuffle(
-    pool.filter((item) => !used.has(item.id) && recentSet.has(item.id))
+    pool.filter((item) => !usedSet.has(item.id) && recentSet.has(item.id))
   );
 
   let candidates: GuessItem[];
   if (freshGlobal.length + freshUser.length >= Math.min(targetCount, pool.length)) {
     candidates = [...freshGlobal, ...freshUser];
   } else {
-    used.clear();
-    const notRecent = secureShuffle(pool.filter((item) => !recentSet.has(item.id)));
-    const restRecent = secureShuffle(pool.filter((item) => recentSet.has(item.id)));
-    candidates = [...notRecent, ...restRecent];
+    // Pool exhausted — keep the oldest items first so even after cycling it takes longest to repeat
+    const recencyRank = new Map<string, number>();
+    usedList.forEach((id, i) => recencyRank.set(id, i));
+    const oldestFirst = [...pool].sort(
+      (a, b) => (recencyRank.get(a.id) ?? -1) - (recencyRank.get(b.id) ?? -1)
+    );
+    const oldestWindow = oldestFirst.slice(0, Math.max(targetCount * 3, Math.ceil(pool.length / 2)));
+    candidates = [
+      ...secureShuffle(oldestWindow),
+      ...secureShuffle(oldestFirst.slice(oldestWindow.length)),
+    ];
   }
 
   // Widen candidate pool across the full shuffled roster
@@ -520,7 +576,10 @@ export async function buildVerifiedRoundDeck(
         const answerKey = normalizeText(item.answer);
         if (!seenAnswers.has(answerKey)) {
           seenAnswers.add(answerKey);
-          used.add(item.id);
+          const pos = usedList.indexOf(item.id);
+          if (pos !== -1) usedList.splice(pos, 1);
+          usedList.push(item.id);
+          usedSet.add(item.id);
           recordGlobalRecent(item.id);
           verified.push({ ...item, imageUrl: workingUrl });
         }
@@ -535,6 +594,8 @@ export async function buildVerifiedRoundDeck(
   );
   await Promise.all(workers);
 
+  savePersistedUsedList(userKey, categoryId, usedList);
+
   // Critical anti-hint step: shuffle verified items again so fast cached URLs
   // don't always appear at the beginning of a round!
   return secureShuffle(verified.slice(0, targetCount));
@@ -542,24 +603,68 @@ export async function buildVerifiedRoundDeck(
 
 // ---------- Choices, Answer Matching, Hints & Scoring ----------
 
-export function buildEasyChoices(target: GuessItem, pool: GuessItem[]): string[] {
+function isAmbiguousDistractor(aNorm: string, bNorm: string): boolean {
+  if (aNorm === bNorm) return true;
+  if (Math.min(aNorm.length, bNorm.length) >= 5 && (aNorm.includes(bNorm) || bNorm.includes(aNorm))) {
+    return true;
+  }
+  return false;
+}
+
+export interface BuildChoicesOptions {
+  /** Deterministic seed for fair multiplayer Super Tournament option ordering */
+  seed?: string;
+  /** Optional cross-category fallback pool (used when same-gender pool has < 3 distractors) */
+  fallbackPool?: GuessItem[];
+}
+
+export function buildEasyChoices(
+  target: GuessItem,
+  pool: GuessItem[],
+  options?: BuildChoicesOptions
+): string[] {
+  const shuffleFn = <T,>(arr: T[]): T[] =>
+    options?.seed ? seededShuffle(arr, options.seed) : secureShuffle(arr);
+
   const targetNorm = normalizeText(target.answer);
-  const others = secureShuffle(
-    pool.filter((item) => normalizeText(item.answer) !== targetNorm)
-  );
+  const pickFrom = (source: GuessItem[]) =>
+    shuffleFn(
+      source.filter((item) => {
+        const norm = normalizeText(item.answer);
+        return norm && !isAmbiguousDistractor(targetNorm, norm);
+      })
+    );
+
+  // Strict gender/group matching so e.g. a woman's photo NEVER gets 3 men distractors!
+  const sameGenderInPool = target.gender
+    ? pool.filter((item) => item.gender === target.gender)
+    : pool;
+  const sameGenderInFallback =
+    target.gender && options?.fallbackPool
+      ? options.fallbackPool.filter((item) => item.gender === target.gender)
+      : [];
+
+  // Prefer same gender in same category first, then same gender from fallback,
+  // and only as a last resort fill from same category (if group/untagged has < 3 entries).
+  const orderedCandidates = [
+    ...pickFrom(sameGenderInPool),
+    ...pickFrom(sameGenderInFallback),
+    ...pickFrom(pool),
+  ];
 
   const choices: string[] = [target.answer];
-  const seen = new Set<string>([targetNorm]);
-  for (const item of others) {
+  const seen: string[] = [targetNorm];
+
+  for (const item of orderedCandidates) {
     if (choices.length >= 4) break;
     const norm = normalizeText(item.answer);
-    if (!seen.has(norm)) {
-      seen.add(norm);
+    if (!seen.some((existing) => isAmbiguousDistractor(existing, norm))) {
+      seen.push(norm);
       choices.push(item.answer);
     }
   }
 
-  return secureShuffle(choices);
+  return options?.seed ? seededShuffle(choices, `${options.seed}-order`) : secureShuffle(choices);
 }
 
 export function normalizeText(input: string): string {

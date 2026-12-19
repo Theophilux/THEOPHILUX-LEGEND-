@@ -21,6 +21,7 @@ import { Avatar } from '../../components/Avatar';
 import { GradientButton } from '../../components/GradientButton';
 import { MobileShell } from '../../components/MobileShell';
 import { SendToFriendSheet } from '../../components/SendToFriendSheet';
+import { LogoMaskOverlay } from '../../components/games/LogoMaskOverlay';
 import { useAuth } from '../../hooks/useAuth';
 import {
   getCategoryMeta,
@@ -114,62 +115,6 @@ function CircularTimerRing({
         {Math.ceil(timeLeft)}
       </span>
     </div>
-  );
-}
-
-/**
- * Cleanly hides printed club/brand names inside crests and logos while guessing,
- * leaving the emblem shape, colors, and icon sharp and recognizable.
- */
-function LogoTextMask({ mode }: { mode: LogoMaskMode }) {
-  if (mode === 'none' || mode === 'zoom-center') return null;
-
-  if (mode === 'crest-ring') {
-    return (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4"
-      >
-        <div className="aspect-square w-[86%] rounded-full border-[34px] border-white/94 backdrop-blur-xl" />
-      </div>
-    );
-  }
-  if (mode === 'top-band') {
-    return (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-4 top-5 z-10 h-[27%] rounded-2xl bg-white/92 backdrop-blur-xl shadow-sm"
-      />
-    );
-  }
-  if (mode === 'bottom-band') {
-    return (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-4 bottom-5 z-10 h-[27%] rounded-2xl bg-white/92 backdrop-blur-xl shadow-sm"
-      />
-    );
-  }
-  if (mode === 'top-bottom') {
-    return (
-      <>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-4 top-4 z-10 h-[25%] rounded-2xl bg-white/92 backdrop-blur-xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-4 bottom-4 z-10 h-[25%] rounded-2xl bg-white/92 backdrop-blur-xl"
-        />
-      </>
-    );
-  }
-  // center-band
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-x-5 top-1/2 z-10 h-[22%] -translate-y-1/2 rounded-xl bg-white/94 backdrop-blur-xl shadow-sm"
-    />
   );
 }
 
@@ -868,9 +813,9 @@ export function GuessArena() {
                     } ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
                   />
 
-                  {/* No-Name text mask for crests/logos while guessing */}
+                  {/* Shared opaque No-Name text mask for crests/logos while guessing */}
                   {imageLoaded && activeMaskMode !== 'none' && (
-                    <LogoTextMask mode={activeMaskMode} />
+                    <LogoMaskOverlay mode={activeMaskMode} revealed={Boolean(feedback)} />
                   )}
 
                   {/* Circular Ring Timer */}

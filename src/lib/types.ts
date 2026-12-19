@@ -616,6 +616,42 @@ export interface DatingMatch {
   age_years: number | null;
 }
 
+export interface LoungeMember {
+  user_id: string;
+  username: string;
+  display_name: string;
+  age_years: number;
+  county: string | null;
+  bio: string | null;
+  headline: string | null;
+  about: string | null;
+  interests: string[];
+  photos: string[];
+  intent: DatingIntent | string | null;
+  gender: DatingGender | null;
+  avatar_url: string | null;
+  has_dating_profile: boolean;
+  is_verified: boolean;
+  last_seen_at: string | null;
+  created_at?: string | null;
+}
+
+export interface LoungeWaveItem {
+  id: string;
+  direction: 'received' | 'sent';
+  actor_id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  county?: string | null;
+  age_years?: number | null;
+  is_verified: boolean;
+  message: string | null;
+  status: 'pending' | 'accepted' | 'dismissed';
+  created_at: string;
+  is_read: boolean;
+}
+
 export interface BlockedUserItem {
   blocked_id: string;
   username: string;

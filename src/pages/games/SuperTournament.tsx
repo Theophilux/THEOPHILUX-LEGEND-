@@ -6,15 +6,22 @@ import {
   Clock,
   Copy,
   Crown,
+  EyeOff,
   Flame,
   Loader2,
   Plus,
+  Search,
   Send,
+  Shield,
   ShieldCheck,
   Sparkles,
   Swords,
+  Trash2,
   Trophy,
+  UserMinus,
+  UserPlus,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -24,6 +31,7 @@ import { Avatar } from '../../components/Avatar';
 import { GradientButton } from '../../components/GradientButton';
 import { MobileShell } from '../../components/MobileShell';
 import { SendToFriendSheet } from '../../components/SendToFriendSheet';
+import { LogoMaskOverlay } from '../../components/games/LogoMaskOverlay';
 import { KnockoutBracketView } from '../../components/super/KnockoutBracketView';
 import { SuperVaultTab } from '../../components/super/SuperVaultTab';
 import { useAuth } from '../../hooks/useAuth';
@@ -60,6 +68,7 @@ type MainTab = 'arena' | 'host' | 'vault';
 interface SuperTournamentRow {
   id: string;
   creator_id: string;
+  moderator_id: string | null;
   code: string;
   title: string;
   description: string;
@@ -74,6 +83,13 @@ interface SuperTournamentRow {
   round_seed: string;
   winner_id: string | null;
   created_at: string;
+}
+
+interface SearchableMember {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
 }
 
 interface TournamentPlayerRow {
@@ -94,6 +110,21 @@ interface TournamentPlayerRow {
 
 const QUESTIONS_PER_KNOCKOUT = 6;
 const QUESTION_SECONDS = 15;
+
+function getSupabaseErrorMessage(err: unknown): string {
+  if (!err) return '';
+  if (typeof err === 'string') return err;
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object') {
+    const obj = err as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+    const parts = [obj.message, obj.details, obj.hint].filter(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0
+    );
+    if (parts.length > 0) return parts.join(' — ');
+    if (typeof obj.code === 'string' && obj.code.trim()) return obj.code;
+  }
+  return '';
+}
 
 export function SuperTournament() {
   const navigate = useNavigate();
@@ -163,8 +194,18 @@ export function SuperTournament() {
   const [roundScore, setRoundScore] = useState(0);
   const [roundCorrect, setRoundCorrect] = useState(0);
   const [roundStreak, setRoundStreak] = useState(0);
+  const [forfeitConfirmOpen, setForfeitConfirmOpen] = useState(false);
+  const [forfeiting, setForfeiting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [addPlayersOpen, setAddPlayersOpen] = useState(false);
+  const [memberQuery, setMemberQuery] = useState('');
+  const [memberResults, setMemberResults] = useState<SearchableMember[]>([]);
+  const [memberLoading, setMemberLoading] = useState(false);
+  const [modBusyId, setModBusyId] = useState<string | null>(null);
   const roundStartedAtRef = useRef<number>(0);
   const celebratedRef = useRef<string | null>(null);
+  const autoLaunchedKeyRef = useRef<string>('');
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
@@ -182,6 +223,7 @@ export function SuperTournament() {
   const mapTournament = (r: Record<string, unknown>): SuperTournamentRow => ({
     id: String(r.id),
     creator_id: String(r.creator_id),
+    moderator_id: r.moderator_id ? String(r.moderator_id) : null,
     code: String(r.code ?? ''),
     title: String(r.title ?? 'Super Tournament'),
     description: String(r.description ?? ''),
@@ -257,7 +299,14 @@ export function SuperTournament() {
           .order('total_points', { ascending: false }),
       ]);
 
-      if (!tData) return;
+      if (!tData) {
+        setRoom(null);
+        setActiveId(null);
+        setSearchParams({});
+        showToast('This tournament was deleted.', 'info');
+        void loadTournamentList();
+        return;
+      }
       const mappedRoom = mapTournament(tData as Record<string, unknown>);
       setRoom(mappedRoom);
 
@@ -355,7 +404,13 @@ export function SuperTournament() {
       )
       .subscribe();
 
+    // Lightweight polling fallback so devices never stall on missed Realtime packets
+    const pollId = window.setInterval(() => {
+      void loadActiveRoom(activeId);
+    }, 5000);
+
     return () => {
+      window.clearInterval(pollId);
       void supabase.removeChannel(ch);
     };
   }, [activeId, loadActiveRoom]);
@@ -390,6 +445,18 @@ export function SuperTournament() {
     [players, user?.id]
   );
   const isCreator = Boolean(room && user && room.creator_id === user.id);
+  const isModerator = Boolean(room && user && room.moderator_id && room.moderator_id === user.id);
+  const canManageRoom = isCreator || isModerator || isFounder;
+  const canAssignMod = isCreator || isFounder;
+  const moderatorPlayer = useMemo(
+    () =>
+      room?.moderator_id ? players.find((p) => p.user_id === room.moderator_id) ?? null : null,
+    [players, room?.moderator_id]
+  );
+  const lobbyReadyCount = useMemo(
+    () => players.filter((p) => p.status === 'joined' || p.status === 'playing').length,
+    [players]
+  );
 
   // Start playing current knockout round
   const beginKnockoutRound = useCallback(async () => {
@@ -423,11 +490,35 @@ export function SuperTournament() {
       roundStartedAtRef.current = Date.now();
     } catch {
       showToast('Could not load round photos. Tap Play Round to retry.', 'error');
+      autoLaunchedKeyRef.current = '';
       setPlayingRoundNum(null);
     } finally {
       setRoundLoading(false);
     }
   }, [myPlayer, room, showToast]);
+
+  // Keep players smoothly inside the match: automatically launch each active round
+  useEffect(() => {
+    if (!room || room.status !== 'active' || !myPlayer) return;
+    if (myPlayer.status !== 'playing' || myPlayer.current_round_submitted_at) return;
+    if (playingRoundNum !== null) return;
+
+    const launchKey = `${room.id}:r${room.current_round}`;
+    if (autoLaunchedKeyRef.current === launchKey) return;
+    autoLaunchedKeyRef.current = launchKey;
+    void beginKnockoutRound();
+  }, [beginKnockoutRound, myPlayer, playingRoundNum, room]);
+
+  // Reset playing state automatically if player gets eliminated server-side
+  useEffect(() => {
+    if (myPlayer?.status === 'eliminated' && playingRoundNum !== null) {
+      setPlayingRoundNum(null);
+      showToast(
+        `Eliminated in Round ${myPlayer.eliminated_round ?? room?.current_round ?? '?'} — staying live to watch the Finals!`,
+        'info'
+      );
+    }
+  }, [myPlayer?.eliminated_round, myPlayer?.status, playingRoundNum, room?.current_round, showToast]);
 
   // Question countdown inside active knockout round
   useEffect(() => {
@@ -529,9 +620,12 @@ export function SuperTournament() {
 
   const currentQ = roundDeck[qIdx] ?? null;
   const currentQChoices = useMemo(() => {
-    if (!currentQ) return [];
-    return buildEasyChoices(currentQ, roundPool.length >= 4 ? roundPool : roundDeck);
-  }, [currentQ, roundDeck, roundPool]);
+    if (!currentQ || !room) return [];
+    const pool = roundPool.length >= 4 ? roundPool : roundDeck;
+    return buildEasyChoices(currentQ, pool, {
+      seed: `${room.round_seed}-r${room.current_round}-q${qIdx}-${currentQ.id}`,
+    });
+  }, [currentQ, qIdx, room, roundDeck, roundPool]);
 
   const toggleHostCategory = (catId: GuessCategoryId) => {
     setSelectedCats((prev) => {
@@ -623,13 +717,14 @@ export function SuperTournament() {
       showToast('Joined the knockout bracket! 🔥', 'success');
       await loadActiveRoom(room.id);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '';
+      const msg = getSupabaseErrorMessage(e);
+      const lower = msg.toLowerCase();
       showToast(
-        msg.includes('full')
+        lower.includes('full')
           ? 'This tournament is full.'
-          : msg.includes('started')
+          : lower.includes('started')
             ? 'This tournament has already started.'
-            : 'Could not join right now.',
+            : msg || 'Could not join right now.',
         'error'
       );
     } finally {
@@ -638,20 +733,199 @@ export function SuperTournament() {
   };
 
   const handleStartCountdown = async () => {
-    if (!room || !isCreator) return;
+    if (!room || !canManageRoom) return;
+    if (lobbyReadyCount < 2) {
+      showToast(`Need at least 2 players in the lobby to start (${lobbyReadyCount}/2 ready).`, 'info');
+      return;
+    }
     setRoomBusy(true);
     try {
       const { error } = await supabase.rpc('start_super_tournament', {
         p_tournament_id: room.id,
-        p_countdown_sec: 15,
+        p_countdown_sec: 12,
       });
       if (error) throw error;
       showToast('Live countdown started — get ready! ⏱️', 'success');
       await loadActiveRoom(room.id);
-    } catch {
-      showToast('Need at least 2 players in the lobby to start.', 'info');
+    } catch (e) {
+      const msg = getSupabaseErrorMessage(e);
+      const lower = msg.toLowerCase();
+      if (lower.includes('need_at_least_2_players')) {
+        showToast('Need at least 2 players in the lobby to start.', 'info');
+      } else if (lower.includes('not_authorized') || lower.includes('not_creator')) {
+        showToast('Only the tournament owner or appointed Co-Host can start.', 'error');
+      } else if (lower.includes('invalid_status')) {
+        showToast('This tournament is no longer in the lobby.', 'info');
+      } else if (lower.includes('gen_random_bytes')) {
+        showToast('Database update needed: run the latest start_super_tournament SQL patch.', 'error');
+      } else if (lower.includes('could not find the function') || lower.includes('does not exist')) {
+        showToast('Database update needed: run the latest Super Tournament SQL patch.', 'error');
+      } else {
+        showToast(msg || 'Could not start the countdown right now.', 'error');
+      }
     } finally {
       setRoomBusy(false);
+    }
+  };
+
+  const handleToggleModerator = async (targetUserId: string) => {
+    if (!room || !canAssignMod) return;
+    const removing = room.moderator_id === targetUserId;
+    setModBusyId(targetUserId);
+    try {
+      const { error } = await supabase.rpc('set_super_tournament_moderator', {
+        p_tournament_id: room.id,
+        p_moderator_id: removing ? null : targetUserId,
+      });
+      if (error) throw error;
+      showToast(
+        removing
+          ? 'Co-Host removed.'
+          : 'Co-Host assigned! You + 1 Co-Host can now start & manage.',
+        'success'
+      );
+      await loadActiveRoom(room.id);
+    } catch (e) {
+      const msg = getSupabaseErrorMessage(e);
+      showToast(
+        msg.toLowerCase().includes('only_owner')
+          ? 'Only the tournament owner can change the Co-Host.'
+          : msg || 'Run the latest Super Tournament SQL migration first.',
+        'error'
+      );
+    } finally {
+      setModBusyId(null);
+    }
+  };
+
+  const handleRemovePlayer = async (targetUserId: string, name: string) => {
+    if (!room || !canManageRoom) return;
+    setModBusyId(targetUserId);
+    try {
+      const { error } = await supabase.rpc('remove_player_from_super_tournament', {
+        p_tournament_id: room.id,
+        p_target_user_id: targetUserId,
+      });
+      if (error) throw error;
+      showToast(
+        room.status === 'lobby' ? `${name} removed from lobby.` : `${name} eliminated.`,
+        'info'
+      );
+      await loadActiveRoom(room.id);
+    } catch (e) {
+      const msg = getSupabaseErrorMessage(e);
+      showToast(msg || 'Could not remove player right now.', 'error');
+    } finally {
+      setModBusyId(null);
+    }
+  };
+
+  const handleConfirmDeleteTournament = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const { error } = await supabase.rpc('delete_super_tournament', {
+        p_tournament_id: deleteTarget.id,
+      });
+      if (error) throw error;
+      const wasActive = activeId === deleteTarget.id;
+      showToast(`Deleted "${deleteTarget.title}".`, 'success');
+      setDeleteTarget(null);
+      if (wasActive) {
+        setActiveId(null);
+        setRoom(null);
+        setPlayingRoundNum(null);
+        autoLaunchedKeyRef.current = '';
+        setSearchParams({});
+      }
+      await loadTournamentList();
+    } catch (e) {
+      const msg = getSupabaseErrorMessage(e);
+      showToast(msg || 'Could not delete tournament right now.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const loadMemberDirectory = useCallback(async (q: string) => {
+    if (!isSupabaseConfigured) return;
+    setMemberLoading(true);
+    try {
+      let query = supabase
+        .from('profiles')
+        .select('id, username, display_name, avatar_url')
+        .order('display_name', { ascending: true })
+        .limit(25);
+
+      const clean = q.trim().replace(/[%_,]/g, '');
+      if (clean) {
+        query = query.or(`username.ilike.%${clean}%,display_name.ilike.%${clean}%`);
+      }
+
+      const { data } = await query;
+      setMemberResults(
+        ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+          id: String(row.id),
+          username: String(row.username ?? 'player'),
+          display_name: String(row.display_name ?? row.username ?? 'Player'),
+          avatar_url: row.avatar_url ? String(row.avatar_url) : null,
+        }))
+      );
+    } finally {
+      setMemberLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!addPlayersOpen) return;
+    const t = window.setTimeout(() => void loadMemberDirectory(memberQuery), 180);
+    return () => window.clearTimeout(t);
+  }, [addPlayersOpen, loadMemberDirectory, memberQuery]);
+
+  const handleAddMemberToLobby = async (member: SearchableMember) => {
+    if (!room || !canManageRoom) return;
+    setModBusyId(member.id);
+    try {
+      const { error } = await supabase.rpc('add_player_to_super_tournament', {
+        p_tournament_id: room.id,
+        p_target_user_id: member.id,
+      });
+      if (error) throw error;
+      showToast(`Added ${member.display_name} to the tournament!`, 'success');
+      await loadActiveRoom(room.id);
+    } catch (e) {
+      const msg = getSupabaseErrorMessage(e);
+      const lower = msg.toLowerCase();
+      showToast(
+        lower.includes('full')
+          ? 'Tournament is full.'
+          : lower.includes('started')
+            ? 'Tournament already started.'
+            : msg || 'Could not add player right now.',
+        'error'
+      );
+    } finally {
+      setModBusyId(null);
+    }
+  };
+
+  const handleConfirmForfeit = async () => {
+    if (!room) return;
+    setForfeiting(true);
+    try {
+      const { error } = await supabase.rpc('forfeit_super_tournament_player', {
+        p_tournament_id: room.id,
+      });
+      if (error) throw error;
+      setForfeitConfirmOpen(false);
+      setPlayingRoundNum(null);
+      showToast('You left the match and were automatically eliminated.', 'info');
+      await loadActiveRoom(room.id);
+    } catch (e) {
+      const msg = getSupabaseErrorMessage(e);
+      showToast(msg || 'Could not leave the round right now.', 'error');
+    } finally {
+      setForfeiting(false);
     }
   };
 
@@ -684,11 +958,12 @@ export function SuperTournament() {
           <button
             type="button"
             onClick={() => {
-              if (playingRoundNum !== null) {
-                setPlayingRoundNum(null);
+              if (playingRoundNum !== null && room && room.status === 'active') {
+                setForfeitConfirmOpen(true);
               } else if (activeId) {
                 setActiveId(null);
                 setRoom(null);
+                autoLaunchedKeyRef.current = '';
                 setSearchParams({});
               } else {
                 navigate('/challenges?tab=games');
@@ -745,29 +1020,49 @@ export function SuperTournament() {
                   <span className="text-[#F59E0B] font-extrabold">{roundScore} pts</span>
                 </div>
 
-                <div className="relative mx-auto w-full max-w-[320px] overflow-hidden rounded-[28px] bg-white shadow-xl border border-black/6 dark:border-white/10">
-                  <div className="relative aspect-[4/5] w-full flex items-center justify-center bg-white">
-                    {!qImageLoaded && (
-                      <Loader2 size={24} className="animate-spin text-[#7C3AED]" />
-                    )}
-                    <img
-                      key={currentQ.id}
-                      src={currentQ.imageUrl}
-                      alt="Tournament photo"
-                      referrerPolicy="no-referrer"
-                      onLoad={() => setQImageLoaded(true)}
-                      className={`h-full w-full transition-opacity ${
-                        activeCategoryMeta.imageKind === 'face'
-                          ? 'object-cover object-top'
-                          : activeCategoryMeta.imageKind === 'landmark' ||
-                              activeCategoryMeta.imageKind === 'animal'
-                            ? 'object-cover object-center'
-                            : 'object-contain p-8'
-                      } ${qImageLoaded ? 'opacity-100' : 'opacity-0'}`}
-                    />
+                {(() => {
+                  const activeMaskMode =
+                    !qFeedback && currentQ
+                      ? currentQ.maskMode ?? activeCategoryMeta.defaultMask ?? 'none'
+                      : 'none';
+                  return (
+                    <div className="relative mx-auto w-full max-w-[320px] overflow-hidden rounded-[28px] bg-white shadow-xl border border-black/6 dark:border-white/10">
+                      <div className="relative aspect-[4/5] w-full flex items-center justify-center bg-white overflow-hidden">
+                        {!qImageLoaded && (
+                          <Loader2 size={24} className="animate-spin text-[#7C3AED]" />
+                        )}
+                        <img
+                          key={currentQ.id}
+                          src={currentQ.imageUrl}
+                          alt="Tournament photo"
+                          referrerPolicy="no-referrer"
+                          onLoad={() => setQImageLoaded(true)}
+                          className={`h-full w-full transition-all duration-300 ${
+                            activeCategoryMeta.imageKind === 'face'
+                              ? 'object-cover object-top'
+                              : activeCategoryMeta.imageKind === 'landmark' ||
+                                  activeCategoryMeta.imageKind === 'animal'
+                                ? 'object-cover object-center'
+                                : 'object-contain p-8'
+                          } ${activeMaskMode === 'zoom-center' ? 'scale-[1.45]' : ''} ${
+                            qImageLoaded ? 'opacity-100' : 'opacity-0'
+                          }`}
+                        />
 
-                    <AnimatePresence>
-                      {qFeedback && (
+                        {/* Opaque logo/crest text masker so club & brand names never leak */}
+                        {qImageLoaded && activeMaskMode !== 'none' && (
+                          <LogoMaskOverlay mode={activeMaskMode} revealed={Boolean(qFeedback)} />
+                        )}
+
+                        {!qFeedback && activeMaskMode !== 'none' && (
+                          <span className="absolute left-3 top-3 z-20 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur-md">
+                            <EyeOff size={11} />
+                            <span>Name hidden</span>
+                          </span>
+                        )}
+
+                        <AnimatePresence>
+                          {qFeedback && (
                         <motion.div
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
@@ -782,10 +1077,12 @@ export function SuperTournament() {
                             {qFeedback.pts > 0 ? `+${qFeedback.pts} pts` : '0 pts'}
                           </span>
                         </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                </div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-1 gap-2">
                   {currentQChoices.map((choice) => (
@@ -976,19 +1273,72 @@ export function SuperTournament() {
                 </div>
               )}
 
-              {/* Host Controls */}
-              {room.status === 'lobby' && (
-                <div className="grid grid-cols-2 gap-2">
-                  <GradientButton variant="secondary" onClick={() => setShareOpen(true)}>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Send size={14} />
-                      <span>Invite Friends</span>
-                    </span>
-                  </GradientButton>
-                  {isCreator && (
-                    <GradientButton onClick={handleStartCountdown} loading={roomBusy}>
-                      Start Countdown
+              {/* Host & Co-Host (Mini-Admin) Controls */}
+              {(room.status === 'lobby' || canManageRoom) && (
+                <div className="space-y-2.5">
+                  {room.status === 'lobby' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <GradientButton variant="secondary" onClick={() => setShareOpen(true)}>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Send size={14} />
+                          <span>Invite Friends</span>
+                        </span>
+                      </GradientButton>
+                      {canManageRoom && (
+                        <GradientButton
+                          variant="secondary"
+                          onClick={() => {
+                            setMemberQuery('');
+                            setAddPlayersOpen(true);
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <UserPlus size={14} />
+                            <span>Add Players</span>
+                          </span>
+                        </GradientButton>
+                      )}
+                    </div>
+                  )}
+
+                  {room.status === 'lobby' && canManageRoom && (
+                    <GradientButton
+                      onClick={handleStartCountdown}
+                      loading={roomBusy}
+                      disabled={lobbyReadyCount < 2}
+                    >
+                      {lobbyReadyCount >= 2
+                        ? `Start Countdown (${lobbyReadyCount} Ready)`
+                        : `Need 2+ Players (${lobbyReadyCount}/2 in lobby)`}
                     </GradientButton>
+                  )}
+
+                  {canManageRoom && (
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F] px-3.5 py-2.5">
+                      <div className="min-w-0 text-[11px] text-[#76768C] dark:text-[#9898B0]">
+                        <p className="font-bold text-[#111118] dark:text-white flex items-center gap-1">
+                          <Shield size={12} className="text-[#EC4899]" />
+                          <span>
+                            {moderatorPlayer
+                              ? `Co-Host: ${moderatorPlayer.display_name}`
+                              : 'Owner + 1 Co-Host can start & manage'}
+                          </span>
+                        </p>
+                        <p className="truncate">
+                          {canAssignMod
+                            ? 'Tap Co-Host on any player below to share control (max 2).'
+                            : 'You are the appointed Co-Host (Mini-Admin).'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ id: room.id, title: room.title })}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-500 cursor-pointer hover:bg-rose-500/20"
+                      >
+                        <Trash2 size={13} />
+                        <span>Delete</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -1015,47 +1365,97 @@ export function SuperTournament() {
                   </span>
                 </div>
                 <div className="space-y-2">
-                  {players.map((p) => (
-                    <div
-                      key={p.user_id}
-                      className={`flex items-center gap-3 rounded-2xl border p-3 ${
-                        p.status === 'winner'
-                          ? 'border-amber-400 bg-amber-400/12'
-                          : p.status === 'eliminated'
-                            ? 'border-black/6 dark:border-white/6 bg-black/[0.02] dark:bg-white/[0.02] opacity-60'
-                            : 'border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F]'
-                      }`}
-                    >
-                      <Avatar src={p.avatar_url} name={p.display_name} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <p className="flex items-center gap-1 truncate text-sm font-bold">
-                          <span className="truncate">{p.display_name}</span>
-                          {p.status === 'winner' && (
-                            <Crown size={14} className="text-amber-400 shrink-0" />
-                          )}
-                        </p>
-                        <p className="text-[11px] text-[#76768C] dark:text-[#9898B0]">
-                          {p.status === 'winner'
-                            ? '🏆 Champion'
+                  {players.map((p) => {
+                    const isRowOwner = p.user_id === room.creator_id;
+                    const isRowMod = Boolean(room.moderator_id && p.user_id === room.moderator_id);
+                    const rowBusy = modBusyId === p.user_id;
+                    return (
+                      <div
+                        key={p.user_id}
+                        className={`flex items-center gap-2.5 rounded-2xl border p-3 ${
+                          p.status === 'winner'
+                            ? 'border-amber-400 bg-amber-400/12'
                             : p.status === 'eliminated'
-                              ? `Knocked out · R${p.eliminated_round ?? '?'}`
-                              : p.current_round_submitted_at
-                                ? `Submitted R${room.current_round}`
-                                : room.status === 'active'
-                                  ? 'Playing now…'
-                                  : 'Ready in lobby'}
-                        </p>
+                              ? 'border-black/6 dark:border-white/6 bg-black/[0.02] dark:bg-white/[0.02] opacity-60'
+                              : 'border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F]'
+                        }`}
+                      >
+                        <Avatar src={p.avatar_url} name={p.display_name} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="flex items-center gap-1 truncate text-sm font-bold">
+                            <span className="truncate">{p.display_name}</span>
+                            {p.status === 'winner' && (
+                              <Crown size={14} className="text-amber-400 shrink-0" />
+                            )}
+                            {isRowOwner && (
+                              <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-extrabold text-amber-600 dark:text-amber-300">
+                                Owner
+                              </span>
+                            )}
+                            {isRowMod && (
+                              <span className="shrink-0 rounded-full bg-[#EC4899]/15 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#EC4899]">
+                                Co-Host
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-[#76768C] dark:text-[#9898B0]">
+                            {p.status === 'winner'
+                              ? '🏆 Champion'
+                              : p.status === 'eliminated'
+                                ? `Knocked out · R${p.eliminated_round ?? '?'}`
+                                : p.current_round_submitted_at
+                                  ? `Submitted R${room.current_round}`
+                                  : room.status === 'active'
+                                    ? 'Playing now…'
+                                    : 'Ready in lobby'}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {canAssignMod && !isRowOwner && (p.status === 'joined' || p.status === 'playing') && (
+                            <button
+                              type="button"
+                              disabled={rowBusy}
+                              onClick={() => void handleToggleModerator(p.user_id)}
+                              title={isRowMod ? 'Remove Co-Host' : 'Make Co-Host (Mini-Admin)'}
+                              className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-[10px] font-bold cursor-pointer disabled:opacity-50 ${
+                                isRowMod
+                                  ? 'border-[#EC4899] bg-[#EC4899]/15 text-[#EC4899]'
+                                  : 'border-black/10 dark:border-white/12 text-[#76768C] dark:text-[#9898B0] hover:border-[#EC4899]/50'
+                              }`}
+                            >
+                              <Shield size={11} />
+                              <span>{isRowMod ? 'Remove' : 'Co-Host'}</span>
+                            </button>
+                          )}
+
+                          {canManageRoom && !isRowOwner && room.status === 'lobby' && (
+                            <button
+                              type="button"
+                              disabled={rowBusy}
+                              onClick={() =>
+                                void handleRemovePlayer(p.user_id, p.display_name || 'Player')
+                              }
+                              aria-label={`Remove ${p.display_name}`}
+                              title="Remove from lobby"
+                              className="flex h-8 w-8 items-center justify-center rounded-xl border border-rose-500/25 bg-rose-500/10 text-rose-500 cursor-pointer disabled:opacity-50"
+                            >
+                              <UserMinus size={13} />
+                            </button>
+                          )}
+
+                          <div className="min-w-[36px] text-right tabular-nums">
+                            <p className="font-display text-sm font-extrabold text-[#F59E0B]">
+                              {room.status === 'active' ? p.current_round_score : p.total_points}
+                            </p>
+                            <p className="text-[10px] text-[#76768C]">
+                              {room.status === 'active' ? 'round' : 'pts'}
+                            </p>
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-right tabular-nums">
-                        <p className="font-display text-sm font-extrabold text-[#F59E0B]">
-                          {room.status === 'active' ? p.current_round_score : p.total_points}
-                        </p>
-                        <p className="text-[10px] text-[#76768C]">
-                          {room.status === 'active' ? 'round' : 'pts'}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1148,53 +1548,84 @@ export function SuperTournament() {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {tournaments.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveId(t.id);
-                            setSearchParams({ id: t.id });
-                          }}
-                          className="w-full rounded-3xl border border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F] p-4 text-left space-y-2.5 hover:border-[#EC4899]/50 transition-all cursor-pointer"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="font-display text-base font-bold truncate">{t.title}</p>
-                              <p className="text-[11px] text-[#76768C] dark:text-[#9898B0] tabular-nums">
-                                Code: <span className="font-mono font-bold">{t.code}</span> ·{' '}
-                                {playerCounts[t.id] ?? 0}/{t.max_players} players
-                              </p>
-                            </div>
-                            <span
-                              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
-                                t.status === 'lobby'
-                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                                  : t.status === 'countdown'
-                                    ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
-                                    : t.status === 'active'
-                                      ? 'bg-rose-500/15 text-rose-500'
-                                      : 'bg-black/8 dark:bg-white/10 text-[#76768C]'
-                              }`}
-                            >
-                              {t.status}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {t.categories.slice(0, 6).map((cid) => {
-                              const m = getCategoryMeta(cid);
-                              return (
+                      {tournaments.map((t) => {
+                        const canDeleteCard = Boolean(
+                          user &&
+                            (user.id === t.creator_id ||
+                              (t.moderator_id && user.id === t.moderator_id) ||
+                              isFounder)
+                        );
+                        return (
+                          <div
+                            key={t.id}
+                            className="w-full rounded-3xl border border-black/8 dark:border-white/10 bg-white dark:bg-[#15151F] p-4 space-y-2.5 hover:border-[#EC4899]/50 transition-all"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveId(t.id);
+                                  setSearchParams({ id: t.id });
+                                }}
+                                className="min-w-0 flex-1 text-left cursor-pointer"
+                              >
+                                <p className="font-display text-base font-bold truncate">
+                                  {t.title}
+                                </p>
+                                <p className="text-[11px] text-[#76768C] dark:text-[#9898B0] tabular-nums">
+                                  Code: <span className="font-mono font-bold">{t.code}</span> ·{' '}
+                                  {playerCounts[t.id] ?? 0}/{t.max_players} players
+                                </p>
+                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 <span
-                                  key={cid}
-                                  className="rounded-full bg-black/5 dark:bg-white/8 px-2 py-0.5 text-[10px] font-semibold"
+                                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                                    t.status === 'lobby'
+                                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                      : t.status === 'countdown'
+                                        ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
+                                        : t.status === 'active'
+                                          ? 'bg-rose-500/15 text-rose-500'
+                                          : 'bg-black/8 dark:bg-white/10 text-[#76768C]'
+                                  }`}
                                 >
-                                  {m.emoji} {m.shortTitle}
+                                  {t.status}
                                 </span>
-                              );
-                            })}
+                                {canDeleteCard && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete ${t.title}`}
+                                    onClick={() => setDeleteTarget({ id: t.id, title: t.title })}
+                                    className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 cursor-pointer"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveId(t.id);
+                                setSearchParams({ id: t.id });
+                              }}
+                              className="flex flex-wrap gap-1 w-full text-left cursor-pointer"
+                            >
+                              {t.categories.slice(0, 6).map((cid) => {
+                                const m = getCategoryMeta(cid);
+                                return (
+                                  <span
+                                    key={cid}
+                                    className="rounded-full bg-black/5 dark:bg-white/8 px-2 py-0.5 text-[10px] font-semibold"
+                                  >
+                                    {m.emoji} {m.shortTitle}
+                                  </span>
+                                );
+                              })}
+                            </button>
                           </div>
-                        </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1253,15 +1684,15 @@ export function SuperTournament() {
                   {/* Bracket Size & Round Timer */}
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-bold">Max Players</label>
+                      <label className="text-xs font-bold">Max Players (2–48)</label>
                       <select
                         value={hostMaxPlayers}
                         onChange={(e) => setHostMaxPlayers(Number(e.target.value))}
                         className="min-h-[44px] w-full rounded-2xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#15151F] px-3 text-sm font-bold"
                       >
-                        {[4, 8, 16, 32, 64].map((n) => (
+                        {[2, 4, 8, 12, 16, 24, 32, 48].map((n) => (
                           <option key={n} value={n}>
-                            {n} Players
+                            {n === 2 ? '2 Players (Duel)' : `${n} Players`}
                           </option>
                         ))}
                       </select>
@@ -1342,6 +1773,184 @@ export function SuperTournament() {
             messageText={shareText}
             onClose={() => setShareOpen(false)}
           />
+        )}
+      </AnimatePresence>
+
+      {/* In-app forfeit confirmation keeps players inside the match unless they truly quit */}
+      <AnimatePresence>
+        {forfeitConfirmOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              className="w-full max-w-sm rounded-3xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#15151F] p-5 space-y-4 shadow-2xl"
+            >
+              <div className="space-y-1.5 text-center">
+                <p className="font-display text-lg font-extrabold">Stay in the Tournament?</p>
+                <p className="text-xs text-[#76768C] dark:text-[#9898B0] leading-relaxed">
+                  Leaving mid-round will automatically eliminate you from this knockout cup. You can
+                  still watch the remaining rounds live!
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <GradientButton
+                  variant="secondary"
+                  disabled={forfeiting}
+                  onClick={() => setForfeitConfirmOpen(false)}
+                >
+                  Keep Playing
+                </GradientButton>
+                <button
+                  type="button"
+                  disabled={forfeiting}
+                  onClick={() => void handleConfirmForfeit()}
+                  className="min-h-[44px] rounded-2xl bg-rose-600 px-3 text-xs font-extrabold text-white cursor-pointer disabled:opacity-60"
+                >
+                  {forfeiting ? 'Eliminating…' : 'Forfeit & Watch'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {/* Delete tournament confirmation modal */}
+      <AnimatePresence>
+        {deleteTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              className="w-full max-w-sm rounded-3xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#15151F] p-5 space-y-4 shadow-2xl"
+            >
+              <div className="space-y-1.5 text-center">
+                <Trash2 size={28} className="mx-auto text-rose-500" />
+                <p className="font-display text-lg font-extrabold">Delete Tournament?</p>
+                <p className="text-xs text-[#76768C] dark:text-[#9898B0] leading-relaxed">
+                  “{deleteTarget.title}” and its lobby/bracket will be permanently deleted for all
+                  players.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <GradientButton
+                  variant="secondary"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  Cancel
+                </GradientButton>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleConfirmDeleteTournament()}
+                  className="min-h-[44px] rounded-2xl bg-rose-600 px-3 text-xs font-extrabold text-white cursor-pointer disabled:opacity-60"
+                >
+                  {deleting ? 'Deleting…' : 'Delete Forever'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Add Players modal (Owner & Co-Host can add registered players directly into the lobby) */}
+      <AnimatePresence>
+        {addPlayersOpen && room && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              className="flex max-h-[82vh] w-full max-w-md flex-col rounded-t-3xl sm:rounded-3xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#15151F] shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-black/6 dark:border-white/8 px-5 py-3.5">
+                <div>
+                  <p className="font-display text-base font-extrabold">Add Players</p>
+                  <p className="text-[11px] text-[#76768C] dark:text-[#9898B0] tabular-nums">
+                    {players.length} / {room.max_players} in lobby
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAddPlayersOpen(false)}
+                  aria-label="Close"
+                  className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="px-4 py-3">
+                <div className="flex items-center gap-2 rounded-2xl border border-black/10 dark:border-white/12 bg-[#F6F6FA] dark:bg-[#0B0B12] px-3">
+                  <Search size={15} className="text-[#76768C]" />
+                  <input
+                    type="text"
+                    value={memberQuery}
+                    onChange={(e) => setMemberQuery(e.target.value)}
+                    placeholder="Search name or @username…"
+                    className="min-h-[42px] flex-1 bg-transparent text-sm focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-4 pb-5 space-y-2">
+                {memberLoading ? (
+                  <div className="flex justify-center py-8">
+                    <Loader2 size={22} className="animate-spin text-[#EC4899]" />
+                  </div>
+                ) : memberResults.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-[#76768C]">No players found.</p>
+                ) : (
+                  memberResults.map((m) => {
+                    const alreadyIn = players.some((p) => p.user_id === m.id);
+                    const full = players.length >= room.max_players;
+                    return (
+                      <div
+                        key={m.id}
+                        className="flex items-center gap-3 rounded-2xl border border-black/8 dark:border-white/10 px-3 py-2.5"
+                      >
+                        <Avatar src={m.avatar_url} name={m.display_name} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold">{m.display_name}</p>
+                          <p className="truncate text-[11px] text-[#76768C]">@{m.username}</p>
+                        </div>
+                        {alreadyIn ? (
+                          <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-300">
+                            Added
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={full || modBusyId === m.id}
+                            onClick={() => void handleAddMemberToLobby(m)}
+                            className="min-h-[34px] rounded-xl bg-brand-gradient px-3 text-xs font-extrabold text-white cursor-pointer disabled:opacity-50"
+                          >
+                            {modBusyId === m.id ? 'Adding…' : 'Add'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
     </MobileShell>
