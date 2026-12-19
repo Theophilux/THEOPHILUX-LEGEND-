@@ -2,17 +2,18 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-// Bridge path-based deep links (e.g. /home, /profile/123) into HashRouter so
-// browser refreshes never hit a missing page on static/Cloud Run hosting.
+// Upgrade any legacy hash links (e.g. /#/profile/123) into clean browser paths
+// while leaving Supabase auth hash callbacks untouched.
 if (typeof window !== 'undefined') {
-  const { pathname, search, hash } = window.location;
+  const { hash } = window.location;
   const isAuthHashCallback =
     hash.includes('access_token=') ||
     hash.includes('refresh_token=') ||
     hash.includes('type=recovery');
 
-  if (!isAuthHashCallback && pathname && pathname !== '/' && (!hash || !hash.startsWith('#/'))) {
-    window.history.replaceState(null, '', `/#${pathname}${search}`);
+  if (!isAuthHashCallback && hash.startsWith('#/')) {
+    const cleanPath = hash.slice(1);
+    window.history.replaceState(null, '', cleanPath);
   }
 
   if ('serviceWorker' in navigator) {

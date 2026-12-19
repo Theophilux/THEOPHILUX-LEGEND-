@@ -73,8 +73,7 @@ const R2_CORS_SNIPPET = JSON.stringify(
   [
     {
       AllowedOrigins: [
-        'https://ais-dev-ykx2fkpn3ijour7csm3x4f-263595499385.europe-west2.run.app',
-        'https://ais-pre-ykx2fkpn3ijour7csm3x4f-263595499385.europe-west2.run.app',
+        typeof window !== 'undefined' ? window.location.origin : 'https://your-domain.example',
       ],
       AllowedMethods: ['PUT', 'GET', 'HEAD'],
       AllowedHeaders: ['Content-Type'],

@@ -1,7 +1,7 @@
 import { Ban, Loader2, Mail } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
-import { HashRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApprovalCelebration } from './components/ApprovalCelebration';
 import { CreatePost } from './components/CreatePost';
 import { DailyRewardHost } from './components/DailyRewardModal';
@@ -196,6 +196,7 @@ function BadgeSync() {
 }
 
 function AppRoutes() {
+  const navigate = useNavigate();
   const { user, bannedSuspended, clearBannedSuspended } = useAuth();
   const { showToast } = useToast();
   usePresenceHeartbeat(Boolean(user));
@@ -234,13 +235,14 @@ function AppRoutes() {
     if (!('serviceWorker' in navigator)) return;
     const onSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'tc:open-route' && typeof event.data.url === 'string') {
-        const target = event.data.url.startsWith('/') ? event.data.url : `/${event.data.url}`;
-        window.location.hash = `#${target}`;
+        const cleaned = event.data.url.replace(/^\/?#/, '');
+        const target = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+        navigate(target);
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
-  }, []);
+  }, [navigate]);
 
   if (bannedSuspended) {
     return <BannedAccountScreen onBack={clearBannedSuspended} />;
@@ -595,9 +597,9 @@ export default function App() {
       <ThemeProvider>
         <ToastProvider>
           <AuthProvider>
-            <HashRouter>
+            <BrowserRouter>
               <AppRoutes />
-            </HashRouter>
+            </BrowserRouter>
           </AuthProvider>
         </ToastProvider>
       </ThemeProvider>

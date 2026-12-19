@@ -373,7 +373,7 @@ export function StoryCreator({ open, onClose, onPublished }: StoryCreatorProps) 
       if (sessionErr || !session?.user) {
         showToast('Please log in again', 'error');
         onClose();
-        window.location.hash = '#/login';
+        window.location.assign('/login');
         return;
       }
 

@@ -143,8 +143,9 @@ self.addEventListener('push', (event) => {
         clientList.some((c) => {
           if (!c.focused || c.visibilityState !== 'visible') return false;
           try {
-            const clientHash = new URL(c.url).hash || '';
-            return rawUrl && clientHash.includes(rawUrl.replace(/^#/, ''));
+            const clientUrl = new URL(c.url);
+            const cleanTarget = rawUrl.replace(/^\/?#/, '');
+            return Boolean(cleanTarget) && `${clientUrl.pathname}${clientUrl.search}`.includes(cleanTarget);
           } catch {
             return false;
           }
@@ -176,12 +177,15 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const rawTarget = (event.notification.data && event.notification.data.url) || '/notifications';
-  // This app uses HashRouter, so route links open cleanly at /#/...
-  const normalizedPath = rawTarget.startsWith('http')
+  // Clean BrowserRouter paths
+  const cleanedTarget = rawTarget.startsWith('http')
     ? rawTarget
-    : rawTarget.startsWith('/#/')
-      ? rawTarget
-      : `/#${rawTarget.startsWith('/') ? rawTarget : `/${rawTarget}`}`;
+    : rawTarget.replace(/^\/?#/, '');
+  const normalizedPath = cleanedTarget.startsWith('http')
+    ? cleanedTarget
+    : cleanedTarget.startsWith('/')
+      ? cleanedTarget
+      : `/${cleanedTarget}`;
 
   const fullUrl = new URL(normalizedPath, self.location.origin).href;
 

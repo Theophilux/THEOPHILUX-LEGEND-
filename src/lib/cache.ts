@@ -126,5 +126,5 @@ export function subscribeBadgeCounts(listener: (next: AppBadgeCounts) => void): 
 export function buildAppShareUrl(path: string): string {
   if (typeof window === 'undefined') return path;
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  return `${window.location.origin}/#${normalized}`;
+  return `${window.location.origin}${normalized}`;
 }

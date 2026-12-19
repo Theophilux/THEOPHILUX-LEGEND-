@@ -552,7 +552,7 @@ export async function ensureFreshSessionUserId(forceRefresh = false): Promise<st
 
   if (error || !session?.user) {
     if (typeof window !== 'undefined') {
-      window.location.hash = '#/login';
+      window.location.assign('/login');
     }
     throw new MediaUploadError('unauthorized', 'Please log in again');
   }
